@@ -2,7 +2,18 @@ from enum import StrEnum
 
 
 class FilePreprocessingStatus(StrEnum):
-    STARTED = "STARTED"
+    PENDING = "PENDING"
     PROCESSING = "PROCESSING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+
+
+class ChatStatus(StrEnum):
+    ACTIVE = "ACTIVE"
+    DELETING = "DELETING"
+
+
+class MessageRole(StrEnum):
+    SYSTEM = "system"
+    USER = "user"
+    ASSISTANT = "assistant"
