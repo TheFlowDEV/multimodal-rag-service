@@ -1,9 +1,11 @@
 import structlog
 from litestar import Litestar, Request, Response, get
 from litestar.di import Provide
+from litestar.middleware import DefineMiddleware
 
 from src.api.dependencies.clients import provide_qdrant, provide_s3, provide_temporal
 from src.api.lifespan import infra_lifespan
+from src.api.middlewares.auth import JWTAuthenticationMiddleware
 from src.api.routers import AuthController
 from src.exceptions import AppError
 from src.logger import get_litestar_logging_config, setup_logging
@@ -27,6 +29,11 @@ def app_error_handler(request: Request, exc: AppError) -> Response:
 
 app = Litestar(
     route_handlers=[index, AuthController],
+    middleware=[
+        DefineMiddleware(
+            JWTAuthenticationMiddleware, exclude=["^/$", "^/api/v1/auth", "^/schema"]
+        )
+    ],
     logging_config=get_litestar_logging_config(),
     exception_handlers={AppError: app_error_handler},
     lifespan=[infra_lifespan],
