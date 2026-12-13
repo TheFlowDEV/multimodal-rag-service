@@ -4,8 +4,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import jwt
 import pytest
+from litestar import Request, get
 from litestar.exceptions import NotAuthorizedException
+from litestar.status_codes import HTTP_401_UNAUTHORIZED
+from litestar.testing import create_test_client
 
+from src.api.app import app
 from src.api.middlewares.auth import JWTAuthenticationMiddleware
 from src.settings.auth import auth_settings
 
@@ -101,3 +105,17 @@ async def test_middleware_raises_when_token_type_is_refresh(middleware):
 
     with pytest.raises(NotAuthorizedException):
         await middleware.authenticate_request(_connection("Bearer " + refresh))
+
+
+def test_unauthorized_connection():
+    @get("/protected")
+    async def protected(request: Request) -> str:
+        return str(request.user)
+
+    with create_test_client(
+        route_handlers=[protected],
+        middleware=app.middleware,
+    ) as client:
+        response = client.get("/protected")
+
+    assert response.status_code == HTTP_401_UNAUTHORIZED
