@@ -37,9 +37,12 @@ class RefreshTokenRepository(BaseRepository[RefreshToken]):
         return await self.add(token)
 
     async def get_active_by_hash(self, token_hash: str) -> RefreshToken | None:
-        stmt = select(RefreshToken).where(
-            RefreshToken.token_hash == token_hash,
-            RefreshToken.revoked_at.is_(None),
+        stmt = (
+            select(RefreshToken)
+            .where(
+                RefreshToken.token_hash == token_hash, RefreshToken.revoked_at.is_(None)
+            )
+            .with_for_update()
         )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
@@ -47,7 +50,9 @@ class RefreshTokenRepository(BaseRepository[RefreshToken]):
     async def revoke(self, token_hash: str) -> None:
         stmt = (
             update(RefreshToken)
-            .where(RefreshToken.token_hash == token_hash)
+            .where(
+                RefreshToken.token_hash == token_hash, RefreshToken.revoked_at.is_(None)
+            )
             .values(revoked_at=datetime.datetime.now(datetime.UTC))
         )
         await self._session.execute(stmt)
