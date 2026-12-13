@@ -1,10 +1,10 @@
-import uuid
 from unittest.mock import AsyncMock
 
 import pytest
 from litestar.di import Provide
 from litestar.status_codes import (
     HTTP_201_CREATED,
+    HTTP_204_NO_CONTENT,
     HTTP_401_UNAUTHORIZED,
     HTTP_404_NOT_FOUND,
     HTTP_409_CONFLICT,
@@ -152,10 +152,8 @@ def test_login_returns_unauthorized_when_authenticate_returns_none(
 
 
 def test_refresh_returns_tokens_on_success(client, mock_auth_service):
-    user_id = str(uuid.uuid4())
     tokens = TokenResponse(access_token="new.acc.tok", refresh_token="new.ref.tok")
-    mock_auth_service.verify_refresh_token.return_value = user_id
-    mock_auth_service.issue_tokens.return_value = tokens
+    mock_auth_service.refresh_tokens.return_value = tokens
 
     response = client.post(
         "/api/v1/auth/refresh",
@@ -164,14 +162,11 @@ def test_refresh_returns_tokens_on_success(client, mock_auth_service):
 
     assert response.status_code == HTTP_201_CREATED
     assert response.json()["access_token"] == tokens.access_token
-    mock_auth_service.verify_refresh_token.assert_awaited_once_with(
-        "valid-refresh-token"
-    )
-    mock_auth_service.issue_tokens.assert_awaited_once_with(user_id)
+    mock_auth_service.refresh_tokens.assert_awaited_once_with("valid-refresh-token")
 
 
 def test_refresh_returns_unauthorized_for_invalid_token(client, mock_auth_service):
-    mock_auth_service.verify_refresh_token.side_effect = TokenError("Token invalid")
+    mock_auth_service.refresh_tokens.side_effect = TokenError("Token invalid")
 
     response = client.post(
         "/api/v1/auth/refresh",
@@ -182,14 +177,23 @@ def test_refresh_returns_unauthorized_for_invalid_token(client, mock_auth_servic
     assert response.json()["detail"] == "Token invalid"
 
 
-def test_refresh_returns_unauthorized_when_verify_returns_none(
-    client, mock_auth_service
-):
-    mock_auth_service.verify_refresh_token.return_value = None
+def test_logout_returns_no_content_on_success(client, mock_auth_service):
+    response = client.post(
+        "/api/v1/auth/logout",
+        json={"refresh_token": "valid-refresh-token"},
+    )
+
+    assert response.status_code == HTTP_204_NO_CONTENT
+    mock_auth_service.logout.assert_awaited_once_with("valid-refresh-token")
+
+
+def test_logout_returns_unauthorized_for_invalid_token(client, mock_auth_service):
+    mock_auth_service.logout.side_effect = TokenError("Token invalid")
 
     response = client.post(
-        "/api/v1/auth/refresh",
+        "/api/v1/auth/logout",
         json={"refresh_token": "bogus-token"},
     )
 
     assert response.status_code == HTTP_401_UNAUTHORIZED
+    assert response.json()["detail"] == "Token invalid"

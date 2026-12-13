@@ -1,5 +1,6 @@
 import datetime
 import uuid
+from hashlib import sha256
 
 import jwt
 from argon2 import PasswordHasher
@@ -25,19 +26,74 @@ class AuthService:
         self._uow = uow
 
     def _issue_token(
-        self, user_id: str, token_type: str, expires_delta: datetime.timedelta
+        self,
+        user_id: str,
+        token_type: str,
+        expires_delta: datetime.timedelta,
+        issued_at: datetime.datetime,
     ):
-        now = datetime.datetime.now(datetime.UTC)
         payload = {
             "sub": user_id,
-            "iat": now,
-            "exp": now + expires_delta,
+            "iat": issued_at,
+            "exp": issued_at + expires_delta,
             "type": token_type,
             "jti": str(uuid.uuid4()),
         }
         return jwt.encode(
             payload, auth_settings.secret_key, algorithm=auth_settings.algorithm
         )
+
+    async def _issue_and_store_tokens(
+        self, repo: RefreshTokenRepository, user_id: str
+    ) -> TokenResponse:
+        now = datetime.datetime.now(datetime.UTC)
+        access_token = self._issue_token(
+            user_id=user_id,
+            token_type="access",
+            expires_delta=datetime.timedelta(
+                seconds=auth_settings.access_expire_seconds
+            ),
+            issued_at=now,
+        )
+        refresh_token = self._issue_token(
+            user_id=user_id,
+            token_type="refresh",
+            expires_delta=datetime.timedelta(
+                seconds=auth_settings.refresh_expire_seconds
+            ),
+            issued_at=now,
+        )
+        await repo.create(
+            uuid.UUID(user_id),
+            sha256(refresh_token.encode()).hexdigest(),
+            now + datetime.timedelta(seconds=auth_settings.refresh_expire_seconds),
+        )
+        return TokenResponse(access_token=access_token, refresh_token=refresh_token)
+
+    async def issue_tokens(self, user_id: str) -> TokenResponse:
+        async with self._uow as session:
+            return await self._issue_and_store_tokens(
+                RefreshTokenRepository(session), user_id
+            )
+
+    async def refresh_tokens(self, refresh_token: str) -> TokenResponse:
+        user_id = decode_and_verify_token(refresh_token, "refresh")
+        token_hash = sha256(refresh_token.encode()).hexdigest()
+
+        async with self._uow as session:
+            repo = RefreshTokenRepository(session)
+            if not await repo.get_active_by_hash(token_hash):
+                raise TokenError("Такого токена не существует")
+            await repo.revoke(token_hash)
+            return await self._issue_and_store_tokens(repo, user_id)
+
+    async def logout(self, refresh_token: str) -> None:
+        decode_and_verify_token(refresh_token, "refresh")
+        token_hash = sha256(refresh_token.encode()).hexdigest()
+
+        async with self._uow as session:
+            repo = RefreshTokenRepository(session)
+            await repo.revoke(token_hash)
 
     async def authenticate(self, email: str, password: str) -> UserPayload:
         async with self._uow as session:
@@ -60,31 +116,3 @@ class AuthService:
                 )
             user = await user_repo.create(email=email, password_hash=ph.hash(password))
             return UserPayload(id=str(user.id))
-
-    async def issue_tokens(self, user_id: str) -> TokenResponse:
-        access_token = self._issue_token(
-            user_id=user_id,
-            token_type="access",
-            expires_delta=datetime.timedelta(
-                seconds=auth_settings.access_expire_seconds
-            ),
-        )
-        refresh_token = self._issue_token(
-            user_id=user_id,
-            token_type="refresh",
-            expires_delta=datetime.timedelta(
-                seconds=auth_settings.refresh_expire_seconds
-            ),
-        )
-
-        return TokenResponse(access_token=access_token, refresh_token=refresh_token)
-
-    async def verify_refresh_token(self, refresh_token: str) -> str:
-        async with self._uow as session:
-            refresh_token_repo = RefreshTokenRepository(session)
-            refresh_token_model = await refresh_token_repo.get_active_by_hash(
-                token_hash=refresh_token
-            )
-            if not refresh_token_model:
-                raise TokenError("Такого токена не существует")
-            return decode_and_verify_token(refresh_token_model.token_hash, "refresh")
