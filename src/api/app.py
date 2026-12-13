@@ -1,6 +1,9 @@
 import structlog
 from litestar import Litestar, Request, Response, get
+from litestar.di import Provide
 
+from src.api.dependencies.clients import provide_qdrant, provide_s3, provide_temporal
+from src.api.lifespan import infra_lifespan
 from src.api.routers import AuthController
 from src.exceptions import AppError
 from src.logger import get_litestar_logging_config, setup_logging
@@ -26,4 +29,10 @@ app = Litestar(
     route_handlers=[index, AuthController],
     logging_config=get_litestar_logging_config(),
     exception_handlers={AppError: app_error_handler},
+    lifespan=[infra_lifespan],
+    dependencies={
+        "qdrant": Provide(provide_qdrant, sync_to_thread=False),
+        "s3": Provide(provide_s3, sync_to_thread=False),
+        "temporal": Provide(provide_temporal, sync_to_thread=False),
+    },
 )
