@@ -3,13 +3,8 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-from litestar.connection import ASGIConnection
 from litestar.di import Provide
 from litestar.middleware import DefineMiddleware
-from litestar.middleware.authentication import (
-    AbstractAuthenticationMiddleware,
-    AuthenticationResult,
-)
 from litestar.response import ServerSentEventMessage
 from litestar.status_codes import (
     HTTP_200_OK,
@@ -25,15 +20,7 @@ from src.choices import ChatStatus, MessageRole
 from src.exceptions import AppError, NotFoundError
 from src.schemas.chat import ChatResponse, MessageResponse
 from src.services.chat import ChatService
-
-TEST_USER_ID = uuid4()
-
-
-class _FakeAuthMiddleware(AbstractAuthenticationMiddleware):
-    async def authenticate_request(
-        self, connection: ASGIConnection
-    ) -> AuthenticationResult:
-        return AuthenticationResult(user=str(TEST_USER_ID), auth=None)
+from tests.api.conftest import TEST_USER_ID, FakeAuthMiddleware
 
 
 @pytest.fixture
@@ -50,7 +37,7 @@ def client(mock_chat_service: AsyncMock, monkeypatch: pytest.MonkeyPatch):
     )
     with create_test_client(
         route_handlers=[ChatController],
-        middleware=[DefineMiddleware(_FakeAuthMiddleware)],
+        middleware=[DefineMiddleware(FakeAuthMiddleware)],
         exception_handlers={AppError: app_error_handler},
     ) as test_client:
         yield test_client
@@ -81,26 +68,54 @@ def test_create_chat_returns_201(client, mock_chat_service: AsyncMock) -> None:
     )
 
 
-def test_list_and_get_and_update_and_delete_chat(
+def test_list_chats_returns_200(client, mock_chat_service: AsyncMock) -> None:
+    chats = [_chat_response(title="Чат 1"), _chat_response(title="Чат 2")]
+    mock_chat_service.list_chats.return_value = chats
+
+    response = client.get("/api/v1/chats")
+
+    assert response.status_code == HTTP_200_OK
+    assert len(response.json()) == 2
+    mock_chat_service.list_chats.assert_awaited_once_with(user_id=TEST_USER_ID)
+
+
+def test_get_chat_returns_200(client, mock_chat_service: AsyncMock) -> None:
+    chat = _chat_response(title="Диплом")
+    mock_chat_service.get_chat.return_value = chat
+
+    response = client.get(f"/api/v1/chats/{chat.id}")
+
+    assert response.status_code == HTTP_200_OK
+    assert response.json()["id"] == str(chat.id)
+    mock_chat_service.get_chat.assert_awaited_once_with(
+        user_id=TEST_USER_ID, chat_id=chat.id
+    )
+
+
+def test_update_chat_returns_updated_title(
     client, mock_chat_service: AsyncMock
 ) -> None:
-    chat = _chat_response(title="Старое")
-    updated = _chat_response(chat_id=chat.id, title="Новое")
-    mock_chat_service.list_chats.return_value = [chat]
-    mock_chat_service.get_chat.return_value = chat
+    chat_id = uuid4()
+    updated = _chat_response(chat_id=chat_id, title="Новое")
     mock_chat_service.update_chat.return_value = updated
 
-    assert client.get("/api/v1/chats").status_code == HTTP_200_OK
-    assert client.get(f"/api/v1/chats/{chat.id}").status_code == HTTP_200_OK
+    response = client.patch(f"/api/v1/chats/{chat_id}", json={"title": "Новое"})
 
-    patch_resp = client.patch(f"/api/v1/chats/{chat.id}", json={"title": "Новое"})
-    assert patch_resp.status_code == HTTP_200_OK
-    assert patch_resp.json()["title"] == "Новое"
+    assert response.status_code == HTTP_200_OK
+    assert response.json()["title"] == "Новое"
+    mock_chat_service.update_chat.assert_awaited_once_with(
+        user_id=TEST_USER_ID, chat_id=chat_id, title="Новое"
+    )
 
-    del_resp = client.delete(f"/api/v1/chats/{chat.id}")
-    assert del_resp.status_code == HTTP_202_ACCEPTED
+
+def test_delete_chat_returns_202(client, mock_chat_service: AsyncMock) -> None:
+    chat_id = uuid4()
+
+    response = client.delete(f"/api/v1/chats/{chat_id}")
+
+    assert response.status_code == HTTP_202_ACCEPTED
     mock_chat_service.delete_chat.assert_awaited_once_with(
-        user_id=TEST_USER_ID, chat_id=chat.id
+        user_id=TEST_USER_ID, chat_id=chat_id
     )
 
 
@@ -119,6 +134,9 @@ def test_list_messages_returns_history(client, mock_chat_service: AsyncMock) -> 
 
     assert response.status_code == HTTP_200_OK
     assert response.json()[0]["content"] == "Привет"
+    mock_chat_service.list_messages.assert_awaited_once_with(
+        user_id=TEST_USER_ID, chat_id=chat_id
+    )
 
 
 def test_send_message_streams_sse_events(client, mock_chat_service: AsyncMock) -> None:

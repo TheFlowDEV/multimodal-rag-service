@@ -29,19 +29,26 @@ def test_format_context_prompt_includes_page_numbers() -> None:
 
 
 def test_format_context_prompt_returns_question_when_no_text_chunks() -> None:
-    assert format_context_prompt(question="Привет", chunks=[]) == "Привет"
+    question = "Привет"
+
+    formatted = format_context_prompt(question=question, chunks=[])
+
+    assert formatted == "Привет"
 
 
 def test_build_rag_messages_with_history_and_images() -> None:
+    history = [
+        (MessageRole.USER, "Первый вопрос"),
+        (MessageRole.ASSISTANT, ""),
+        (MessageRole.ASSISTANT, "Первый ответ"),
+    ]
+    image_urls = ["data:image/png;base64,AAAA"]
+
     messages = build_rag_messages(
-        history=[
-            (MessageRole.USER, "Первый вопрос"),
-            (MessageRole.ASSISTANT, ""),
-            (MessageRole.ASSISTANT, "Первый ответ"),
-        ],
+        history=history,
         question="Поясни график",
         chunks=[],
-        image_data_urls=["data:image/png;base64,AAAA"],
+        image_data_urls=image_urls,
     )
 
     assert messages[0] == {"role": "system", "content": RAG_SYSTEM_PROMPT}

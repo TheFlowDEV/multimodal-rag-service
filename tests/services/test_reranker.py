@@ -41,7 +41,6 @@ def test_reranker_sorts_text_chunks_and_preserves_image_chunks() -> None:
         image_s3_key="chats/1/docs/1/images/0.png",
         page_number=2,
     )
-
     reranker = CrossEncoderReranker(RerankerSettings(enabled=True, batch_size=8))
     mock_model = MagicMock()
     mock_model.rerank.return_value = [0.12, 0.97, 0.65]
@@ -61,6 +60,9 @@ def test_reranker_sorts_text_chunks_and_preserves_image_chunks() -> None:
     assert result[2] == c_img
 
 
-def test_reranker_empty_input() -> None:
+def test_reranker_empty_input_returns_empty() -> None:
     reranker = CrossEncoderReranker()
-    assert reranker.rerank("query", [], top_k=5) == []
+
+    result = reranker.rerank("query", [], top_k=5)
+
+    assert result == []

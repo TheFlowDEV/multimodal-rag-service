@@ -90,7 +90,6 @@ async def test_upsert_chunks_supports_text_image_and_hybrid_vectors(
     assert text_point.id == str(uuid5(document_id, "text:0"))
     assert image_point.id == str(uuid5(document_id, "image:0"))
     assert text_point.id != image_point.id
-
     assert text_point.vector == {"text": [0.1, 0.2]}
     assert image_point.vector == {"text": [0.3, 0.4], "image": [0.5, 0.6]}
     assert image_point.payload["image_s3_key"] == "chats/1/doc/page_2_img_0.png"
@@ -101,7 +100,11 @@ async def test_upsert_chunks_supports_text_image_and_hybrid_vectors(
 async def test_upsert_chunks_empty_is_noop(
     qdrant_store: QdrantStore, mock_qdrant_client: AsyncMock
 ) -> None:
-    await qdrant_store.upsert_chunks(uuid4(), uuid4(), [])
+    chat_id = uuid4()
+    document_id = uuid4()
+
+    await qdrant_store.upsert_chunks(chat_id, document_id, [])
+
     mock_qdrant_client.upsert.assert_not_awaited()
 
 
@@ -185,7 +188,6 @@ async def test_search_multiple_vectors_uses_rrf_prefetch(
 
     assert len(results) == 1
     assert results[0].text == "Ответ из документа"
-
     call_kwargs = mock_qdrant_client.query_points.call_args.kwargs
     assert isinstance(call_kwargs["query"], models.FusionQuery)
     assert call_kwargs["query"].fusion == models.Fusion.RRF
@@ -196,5 +198,7 @@ async def test_search_multiple_vectors_uses_rrf_prefetch(
 async def test_search_raises_when_no_vectors_provided(
     qdrant_store: QdrantStore,
 ) -> None:
+    chat_id = uuid4()
+
     with pytest.raises(ValueError, match="At least one"):
-        await qdrant_store.search(chat_id=uuid4(), vectors={})
+        await qdrant_store.search(chat_id=chat_id, vectors={})

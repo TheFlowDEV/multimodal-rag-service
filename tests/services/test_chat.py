@@ -138,14 +138,12 @@ async def test_delete_chat_reverts_status_when_temporal_fails(
     chat = _make_chat(user_id)
     mock_temporal.start_workflow.side_effect = RuntimeError("Temporal down")
 
-    with (
-        patch("src.services.chat.ChatRepository") as repo,
-        pytest.raises(RuntimeError, match="Temporal down"),
-    ):
+    with patch("src.services.chat.ChatRepository") as repo:
         repo.return_value.get_user_chat = AsyncMock(return_value=chat)
         repo.return_value.update_status = AsyncMock()
 
-        await chat_service.delete_chat(user_id=user_id, chat_id=chat.id)
+        with pytest.raises(RuntimeError, match="Temporal down"):
+            await chat_service.delete_chat(user_id=user_id, chat_id=chat.id)
 
         assert repo.return_value.update_status.await_count == 2
         assert (
@@ -154,22 +152,31 @@ async def test_delete_chat_reverts_status_when_temporal_fails(
         )
 
 
-async def test_prepare_answer_stream_validates_before_streaming(
+async def test_prepare_answer_stream_rejects_blank_message(
     chat_service: ChatService,
 ) -> None:
+    user_id = uuid4()
+    chat_id = uuid4()
+
     with pytest.raises(InvalidMessageError):
         await chat_service.prepare_answer_stream(
-            user_id=uuid4(), chat_id=uuid4(), content="   "
+            user_id=user_id, chat_id=chat_id, content="   "
         )
 
-    with (
-        patch("src.services.chat.ChatRepository") as repo,
-        pytest.raises(NotFoundError),
-    ):
+
+async def test_prepare_answer_stream_raises_not_found_for_missing_chat(
+    chat_service: ChatService,
+) -> None:
+    user_id = uuid4()
+    chat_id = uuid4()
+
+    with patch("src.services.chat.ChatRepository") as repo:
         repo.return_value.get_user_chat = AsyncMock(return_value=None)
-        await chat_service.prepare_answer_stream(
-            user_id=uuid4(), chat_id=uuid4(), content="Привет"
-        )
+
+        with pytest.raises(NotFoundError):
+            await chat_service.prepare_answer_stream(
+                user_id=user_id, chat_id=chat_id, content="Привет"
+            )
 
 
 async def test_prepare_answer_stream_runs_multimodal_rag_and_streams_sse(
@@ -182,7 +189,6 @@ async def test_prepare_answer_stream_runs_multimodal_rag_and_streams_sse(
     chat = _make_chat(user_id)
     doc_id = uuid4()
     assistant_msg = _make_message(chat.id, MessageRole.ASSISTANT, "Ответ на вопрос")
-
     mock_qdrant.search.return_value = [
         RetrievedChunk(
             document_id=doc_id,
@@ -233,18 +239,15 @@ async def test_prepare_answer_stream_runs_multimodal_rag_and_streams_sse(
         events = [event async for event in stream]
 
     assert [e.event for e in events] == ["sources", "delta", "delta", "done"]
-
     sources_data = msgspec.json.decode(str(events[0].data))
     assert len(sources_data) == 2
     assert sources_data[0]["page_number"] == 3
-
     assert msgspec.json.decode(str(events[1].data)) == {"text": "Ответ "}
     assert msgspec.json.decode(str(events[2].data)) == {"text": "на вопрос"}
     assert msgspec.json.decode(str(events[3].data)) == {
         "message_id": str(assistant_msg.id)
     }
 
-    mock_qdrant.search.assert_awaited_once()
     search_vectors = mock_qdrant.search.await_args.kwargs["vectors"]
     assert set(search_vectors.keys()) == {VectorModality.TEXT, VectorModality.IMAGE}
 
@@ -257,7 +260,7 @@ async def test_prepare_answer_stream_runs_multimodal_rag_and_streams_sse(
     )
 
 
-async def test_reranker_runs_only_when_flag_enabled(
+async def test_reranker_skipped_when_flag_disabled(
     chat_service: ChatService,
     mock_qdrant: AsyncMock,
     mock_llm: MagicMock,
@@ -265,24 +268,15 @@ async def test_reranker_runs_only_when_flag_enabled(
 ) -> None:
     user_id = uuid4()
     chat = _make_chat(user_id)
-    doc_id = uuid4()
-    chunks = [
+    mock_qdrant.search.return_value = [
         RetrievedChunk(
-            document_id=doc_id,
+            document_id=uuid4(),
             chunk_index=0,
             score=0.8,
             modality=VectorModality.TEXT,
             text="Чанк 0",
-        ),
-        RetrievedChunk(
-            document_id=doc_id,
-            chunk_index=1,
-            score=0.7,
-            modality=VectorModality.TEXT,
-            text="Чанк 1",
-        ),
+        )
     ]
-    mock_qdrant.search.return_value = chunks
 
     async def _fake_stream(messages):
         yield "ok"
@@ -299,25 +293,68 @@ async def test_reranker_runs_only_when_flag_enabled(
             side_effect=[
                 _make_message(chat.id, MessageRole.USER, "q1"),
                 _make_message(chat.id, MessageRole.ASSISTANT, "ok"),
+            ]
+        )
+
+        stream = await chat_service.prepare_answer_stream(
+            user_id=user_id, chat_id=chat.id, content="q1"
+        )
+        _ = [event async for event in stream]
+
+    mock_ml.rerank.assert_not_awaited()
+    assert mock_qdrant.search.await_args.kwargs["limit"] == 5
+
+
+async def test_reranker_called_when_per_request_flag_enabled(
+    chat_service: ChatService,
+    mock_qdrant: AsyncMock,
+    mock_llm: MagicMock,
+    mock_ml: AsyncMock,
+) -> None:
+    user_id = uuid4()
+    chat = _make_chat(user_id)
+    doc_id = uuid4()
+    mock_qdrant.search.return_value = [
+        RetrievedChunk(
+            document_id=doc_id,
+            chunk_index=0,
+            score=0.8,
+            modality=VectorModality.TEXT,
+            text="Чанк 0",
+        ),
+        RetrievedChunk(
+            document_id=doc_id,
+            chunk_index=1,
+            score=0.7,
+            modality=VectorModality.TEXT,
+            text="Чанк 1",
+        ),
+    ]
+
+    async def _fake_stream(messages):
+        yield "ok"
+
+    mock_llm.stream_chat.side_effect = _fake_stream
+
+    with (
+        patch("src.services.chat.ChatRepository") as chat_repo,
+        patch("src.services.chat.MessageRepository") as msg_repo,
+    ):
+        chat_repo.return_value.get_user_chat = AsyncMock(return_value=chat)
+        msg_repo.return_value.list_by_chat = AsyncMock(return_value=[])
+        msg_repo.return_value.create = AsyncMock(
+            side_effect=[
                 _make_message(chat.id, MessageRole.USER, "q2"),
                 _make_message(chat.id, MessageRole.ASSISTANT, "ok"),
             ]
         )
 
-        # Default config has enabled=False -> reranker not called, limit=5
-        stream_off = await chat_service.prepare_answer_stream(
-            user_id=user_id, chat_id=chat.id, content="q1"
-        )
-        _ = [e async for e in stream_off]
-        mock_ml.rerank.assert_not_awaited()
-        assert mock_qdrant.search.await_args.kwargs["limit"] == 5
-
-        # Per-request override use_reranker=True -> fetches candidates_limit=20 and reranks
-        stream_on = await chat_service.prepare_answer_stream(
+        stream = await chat_service.prepare_answer_stream(
             user_id=user_id, chat_id=chat.id, content="q2", use_reranker=True
         )
-        events_on = [e async for e in stream_on]
-        mock_ml.rerank.assert_awaited_once()
-        assert mock_qdrant.search.await_args.kwargs["limit"] == 20
-        sources = msgspec.json.decode(str(events_on[0].data))
-        assert [s["chunk_index"] for s in sources] == [1, 0]
+        events = [event async for event in stream]
+
+    mock_ml.rerank.assert_awaited_once()
+    assert mock_qdrant.search.await_args.kwargs["limit"] == 20
+    sources = msgspec.json.decode(str(events[0].data))
+    assert [s["chunk_index"] for s in sources] == [1, 0]

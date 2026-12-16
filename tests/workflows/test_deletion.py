@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
+import pytest
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import ActivityEnvironment
 
@@ -13,25 +14,34 @@ from src.schemas.deletion import (
     DeleteDocumentQdrantInput,
     DeleteDocumentWorkflowInput,
     DeleteS3PrefixInput,
+    ListActiveChatDocumentsInput,
     TerminateWorkflowInput,
 )
 from src.workflows.deletion import DeleteChatWorkflow, DeleteDocumentWorkflow
 
 
-async def test_terminate_workflow_ignores_not_found() -> None:
-    handle = AsyncMock()
-    handle.terminate.side_effect = RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
+@pytest.fixture
+def deletion_deps() -> tuple[DeletionActivities, AsyncMock, AsyncMock, MagicMock]:
+    session_maker = MagicMock(return_value=AsyncMock())
+    s3 = AsyncMock()
+    qdrant = AsyncMock()
     temporal = MagicMock()
-    temporal.get_workflow_handle.return_value = handle
-
     activities = DeletionActivities(
-        session_maker=MagicMock(),
-        s3=AsyncMock(),
-        qdrant=AsyncMock(),
+        session_maker=session_maker,
+        s3=s3,
+        qdrant=qdrant,
         temporal=temporal,
     )
+    return activities, s3, qdrant, temporal
 
+
+async def test_terminate_workflow_ignores_not_found(deletion_deps) -> None:
+    activities, _, _, temporal = deletion_deps
+    handle = AsyncMock()
+    handle.terminate.side_effect = RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
+    temporal.get_workflow_handle.return_value = handle
     env = ActivityEnvironment()
+
     await env.run(
         activities.terminate_workflow,
         TerminateWorkflowInput(workflow_id="ingest-document-123"),
@@ -40,53 +50,94 @@ async def test_terminate_workflow_ignores_not_found() -> None:
     handle.terminate.assert_awaited_once()
 
 
-async def test_deletion_activities_call_qdrant_s3_and_db() -> None:
-    doc_id = uuid4()
+async def test_list_active_chat_documents_returns_ids(deletion_deps) -> None:
+    activities, _, _, _ = deletion_deps
     chat_id = uuid4()
-    s3 = AsyncMock()
-    qdrant = AsyncMock()
-    session = AsyncMock()
-    session_maker = MagicMock(return_value=session)
+    expected_ids = [uuid4(), uuid4()]
+    env = ActivityEnvironment()
 
-    activities = DeletionActivities(
-        session_maker=session_maker,
-        s3=s3,
-        qdrant=qdrant,
-        temporal=MagicMock(),
-    )
+    with patch("src.activities.deletion.DocumentRepository") as doc_repo:
+        doc_repo.return_value.list_active_ingestion_ids = AsyncMock(
+            return_value=expected_ids
+        )
+
+        result = await env.run(
+            activities.list_active_chat_documents,
+            ListActiveChatDocumentsInput(chat_id=chat_id),
+        )
+
+    assert result == expected_ids
+
+
+async def test_delete_document_vectors_calls_qdrant(deletion_deps) -> None:
+    activities, _, qdrant, _ = deletion_deps
+    doc_id = uuid4()
     env = ActivityEnvironment()
 
     await env.run(
         activities.delete_document_vectors,
         DeleteDocumentQdrantInput(document_id=doc_id),
     )
+
+    qdrant.delete_by_document.assert_awaited_once_with(doc_id)
+
+
+async def test_delete_chat_vectors_calls_qdrant(deletion_deps) -> None:
+    activities, _, qdrant, _ = deletion_deps
+    chat_id = uuid4()
+    env = ActivityEnvironment()
+
     await env.run(
         activities.delete_chat_vectors,
         DeleteChatQdrantInput(chat_id=chat_id),
     )
+
+    qdrant.delete_by_chat.assert_awaited_once_with(chat_id)
+
+
+async def test_delete_s3_prefix_calls_s3_storage(deletion_deps) -> None:
+    activities, s3, _, _ = deletion_deps
+    prefix = f"chats/{uuid4()}/"
+    env = ActivityEnvironment()
+
     await env.run(
         activities.delete_s3_prefix,
-        DeleteS3PrefixInput(prefix=f"chats/{chat_id}/"),
+        DeleteS3PrefixInput(prefix=prefix),
     )
+
+    s3.delete_prefix.assert_awaited_once_with(prefix)
+
+
+async def test_delete_document_record_deletes_in_repository(deletion_deps) -> None:
+    activities, _, _, _ = deletion_deps
+    doc_id = uuid4()
+    env = ActivityEnvironment()
+
     with patch("src.activities.deletion.DocumentRepository") as doc_repo:
         doc_repo.return_value.delete_by_id = AsyncMock()
+
         await env.run(
             activities.delete_document_record,
             DeleteDocumentDbInput(document_id=doc_id),
         )
+
         doc_repo.return_value.delete_by_id.assert_awaited_once_with(doc_id)
+
+
+async def test_delete_chat_record_deletes_in_repository(deletion_deps) -> None:
+    activities, _, _, _ = deletion_deps
+    chat_id = uuid4()
+    env = ActivityEnvironment()
 
     with patch("src.activities.deletion.ChatRepository") as chat_repo:
         chat_repo.return_value.delete_by_id = AsyncMock()
+
         await env.run(
             activities.delete_chat_record,
             DeleteChatDbInput(chat_id=chat_id),
         )
-        chat_repo.return_value.delete_by_id.assert_awaited_once_with(chat_id)
 
-    qdrant.delete_by_document.assert_awaited_once_with(doc_id)
-    qdrant.delete_by_chat.assert_awaited_once_with(chat_id)
-    s3.delete_prefix.assert_awaited_once_with(f"chats/{chat_id}/")
+        chat_repo.return_value.delete_by_id.assert_awaited_once_with(chat_id)
 
 
 async def test_delete_document_workflow_order() -> None:
@@ -98,7 +149,6 @@ async def test_delete_document_workflow_order() -> None:
         document_id=doc_id,
         ingestion_workflow_id=f"ingest-document-{doc_id}",
     )
-
     calls: list[tuple[str, object]] = []
 
     async def _fake_execute(method, arg, **kwargs):
@@ -126,7 +176,6 @@ async def test_delete_chat_workflow_terminates_active_docs_and_cleans_up() -> No
     doc2 = uuid4()
     wf = DeleteChatWorkflow()
     params = DeleteChatWorkflowInput(chat_id=chat_id)
-
     calls: list[tuple[str, object]] = []
 
     async def _fake_execute(method, arg, **kwargs):

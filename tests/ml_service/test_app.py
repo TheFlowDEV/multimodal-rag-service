@@ -44,27 +44,50 @@ def ml_client():
         yield client, mock_s3_storage
 
 
-def test_ml_service_endpoints(ml_client) -> None:
+def test_health_returns_ok(ml_client) -> None:
+    client, _ = ml_client
+
+    response = client.get("/health")
+
+    assert response.status_code == HTTP_200_OK
+    assert response.json() == {"status": "ok"}
+
+
+def test_embed_texts_returns_vectors(ml_client) -> None:
+    client, _ = ml_client
+
+    response = client.post("/embed/texts", json={"texts": ["hello"]})
+
+    assert response.status_code == HTTP_200_OK
+    assert response.json() == {"vectors": [[0.1, 0.2]]}
+
+
+def test_embed_image_queries_returns_vectors(ml_client) -> None:
+    client, _ = ml_client
+
+    response = client.post("/embed/image-queries", json={"texts": ["chart"]})
+
+    assert response.status_code == HTTP_200_OK
+    assert response.json() == {"vectors": [[0.3, 0.4]]}
+
+
+def test_embed_images_downloads_from_s3_and_returns_vectors(ml_client) -> None:
     client, mock_s3_storage = ml_client
-    assert client.get("/health").json() == {"status": "ok"}
+    s3_key = "chats/1/docs/1/images/0.png"
 
-    r_text = client.post("/embed/texts", json={"texts": ["hello"]})
-    assert r_text.status_code == HTTP_200_OK
-    assert r_text.json() == {"vectors": [[0.1, 0.2]]}
+    response = client.post("/embed/images", json={"s3_keys": [s3_key]})
 
-    r_img_q = client.post("/embed/image-queries", json={"texts": ["chart"]})
-    assert r_img_q.status_code == HTTP_200_OK
-    assert r_img_q.json() == {"vectors": [[0.3, 0.4]]}
+    assert response.status_code == HTTP_200_OK
+    assert response.json() == {"vectors": [[0.5, 0.6]]}
+    mock_s3_storage.download.assert_awaited_once_with(s3_key)
 
-    r_img = client.post(
-        "/embed/images", json={"s3_keys": ["chats/1/docs/1/images/0.png"]}
-    )
-    assert r_img.status_code == HTTP_200_OK
-    assert r_img.json() == {"vectors": [[0.5, 0.6]]}
-    mock_s3_storage.download.assert_awaited_once_with("chats/1/docs/1/images/0.png")
 
-    r_rerank = client.post(
+def test_rerank_returns_scores(ml_client) -> None:
+    client, _ = ml_client
+
+    response = client.post(
         "/rerank", json={"query": "q", "documents": ["doc1", "doc2"]}
     )
-    assert r_rerank.status_code == HTTP_200_OK
-    assert r_rerank.json() == {"scores": [0.9, 0.1]}
+
+    assert response.status_code == HTTP_200_OK
+    assert response.json() == {"scores": [0.9, 0.1]}

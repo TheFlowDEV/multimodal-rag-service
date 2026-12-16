@@ -25,8 +25,9 @@ def test_parse_pdf_extracts_text_and_filters_small_images() -> None:
     )
     pdf_bytes = pdf_doc.tobytes()
     pdf_doc.close()
+    parser = DocumentParser(min_image_size=64)
 
-    parsed = DocumentParser(min_image_size=64).parse(pdf_bytes, "report.pdf")
+    parsed = parser.parse(pdf_bytes, "report.pdf")
 
     assert len(parsed.pages) == 1
     assert parsed.pages[0].page_number == 1
@@ -35,17 +36,22 @@ def test_parse_pdf_extracts_text_and_filters_small_images() -> None:
     assert parsed.images[0].page_number == 1
 
 
-def test_parse_standalone_image() -> None:
+def test_parse_standalone_image_ignores_min_size() -> None:
     raw = _make_png(32, 32, (0, 128, 255))
-    parsed = DocumentParser(min_image_size=64).parse(raw, "diagram.png")
+    parser = DocumentParser(min_image_size=64)
+
+    parsed = parser.parse(raw, "diagram.png")
 
     assert parsed.pages == []
     assert len(parsed.images) == 1
     assert parsed.images[0].page_number is None
 
 
-def test_parse_markdown_text() -> None:
-    parsed = DocumentParser().parse("# Заголовок\nТекст".encode(), "notes.md")
+def test_parse_markdown_text_returns_single_page() -> None:
+    raw = "# Заголовок\nТекст".encode()
+    parser = DocumentParser()
+
+    parsed = parser.parse(raw, "notes.md")
 
     assert len(parsed.pages) == 1
     assert parsed.pages[0].page_number is None
@@ -54,5 +60,7 @@ def test_parse_markdown_text() -> None:
 
 
 def test_parse_unsupported_extension_raises() -> None:
+    parser = DocumentParser()
+
     with pytest.raises(ValueError, match="Unsupported file extension"):
-        DocumentParser().parse(b"binary", "archive.zip")
+        parser.parse(b"binary", "archive.zip")

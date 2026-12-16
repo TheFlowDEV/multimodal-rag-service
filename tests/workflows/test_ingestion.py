@@ -33,6 +33,7 @@ def test_msgspec_data_converter_roundtrip() -> None:
         error_message=None,
     )
     converter = msgspec_data_converter.payload_converter
+
     payload = converter.to_payload(original)
     decoded = converter.from_payload(payload, UpdateDocumentStatusInput)
 
@@ -45,7 +46,6 @@ async def test_extract_document_uploads_images_and_manifest() -> None:
     storage: dict[str, bytes] = {
         "raw/notes.md": "# Раздел 1\n\nОчень полезный текст для поиска.".encode()
     }
-
     s3 = AsyncMock()
     s3.download.side_effect = lambda key: storage[key]
 
@@ -53,15 +53,14 @@ async def test_extract_document_uploads_images_and_manifest() -> None:
         storage[key] = data
 
     s3.upload.side_effect = _upload
-
     activities = IngestionActivities(
         s3=s3,
         qdrant=AsyncMock(),
         ml=AsyncMock(),
         parser=DocumentParser(),
     )
-
     env = ActivityEnvironment()
+
     result = await env.run(
         activities.extract_document,
         ExtractDocumentInput(
@@ -75,7 +74,6 @@ async def test_extract_document_uploads_images_and_manifest() -> None:
     assert result.text_chunks_count == 1
     assert result.image_chunks_count == 0
     assert result.manifest_s3_key in storage
-
     manifest = msgspec.json.decode(
         storage[result.manifest_s3_key], type=IngestionManifest
     )
@@ -90,7 +88,6 @@ async def test_embed_and_index_batches_and_resumes_from_heartbeat() -> None:
     document_id = uuid4()
     img_key = f"chats/{chat_id}/documents/{document_id}/images/0.png"
     manifest_key = f"chats/{chat_id}/documents/{document_id}/manifest.json"
-
     manifest = IngestionManifest(
         chat_id=chat_id,
         document_id=document_id,
@@ -103,9 +100,7 @@ async def test_embed_and_index_batches_and_resumes_from_heartbeat() -> None:
             ManifestImageChunk(chunk_index=0, image_s3_key=img_key, page_number=2)
         ],
     )
-    storage: dict[str, bytes] = {
-        manifest_key: msgspec.json.encode(manifest),
-    }
+    storage: dict[str, bytes] = {manifest_key: msgspec.json.encode(manifest)}
 
     s3 = AsyncMock()
     s3.download.side_effect = lambda key: storage[key]
@@ -162,7 +157,6 @@ async def test_workflow_success_updates_statuses_and_runs_heavy_steps() -> None:
         filename="doc.pdf",
         heavy_task_queue="heavy-queue",
     )
-
     calls: list[tuple[str, object, str | None]] = []
 
     async def _fake_execute(method, arg, **kwargs):
@@ -205,7 +199,6 @@ async def test_workflow_marks_document_failed_on_error() -> None:
         filename="broken.pdf",
         heavy_task_queue="heavy-queue",
     )
-
     status_updates: list[tuple[FilePreprocessingStatus, str | None]] = []
 
     async def _fake_execute(method, arg, **kwargs):

@@ -1,9 +1,24 @@
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
+from litestar.connection import ASGIConnection
+from litestar.middleware.authentication import (
+    AbstractAuthenticationMiddleware,
+    AuthenticationResult,
+)
 from litestar.testing import TestClient
 from pytest import fixture
 
 from src.api.app import app
+
+TEST_USER_ID = uuid4()
+
+
+class FakeAuthMiddleware(AbstractAuthenticationMiddleware):
+    async def authenticate_request(
+        self, connection: ASGIConnection
+    ) -> AuthenticationResult:
+        return AuthenticationResult(user=str(TEST_USER_ID), auth=None)
 
 
 @fixture

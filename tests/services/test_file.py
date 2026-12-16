@@ -129,10 +129,13 @@ async def test_upload_file_validation_errors(
     data: bytes,
     exc_cls: type[Exception],
 ) -> None:
+    user_id = uuid4()
+    chat_id = uuid4()
+
     with pytest.raises(exc_cls):
         await file_service.upload_file(
-            user_id=uuid4(),
-            chat_id=uuid4(),
+            user_id=user_id,
+            chat_id=chat_id,
             filename=filename,
             data=data,
         )
@@ -144,17 +147,16 @@ async def test_upload_file_raises_when_chat_not_found(
     file_service: FileService,
     mock_s3: AsyncMock,
 ) -> None:
-    with (
-        patch("src.services.file.ChatRepository") as chat_repo,
-        pytest.raises(NotFoundError),
-    ):
+    with patch("src.services.file.ChatRepository") as chat_repo:
         chat_repo.return_value.get_user_chat = AsyncMock(return_value=None)
-        await file_service.upload_file(
-            user_id=uuid4(),
-            chat_id=uuid4(),
-            filename="notes.md",
-            data=b"# hello",
-        )
+
+        with pytest.raises(NotFoundError):
+            await file_service.upload_file(
+                user_id=uuid4(),
+                chat_id=uuid4(),
+                filename="notes.md",
+                data=b"# hello",
+            )
 
     mock_s3.upload.assert_not_awaited()
 
@@ -170,19 +172,19 @@ async def test_upload_file_cleans_up_s3_if_db_fails(
     with (
         patch("src.services.file.ChatRepository") as chat_repo,
         patch("src.services.file.DocumentRepository") as doc_repo,
-        pytest.raises(RuntimeError, match="DB down"),
     ):
         chat_repo.return_value.get_user_chat = AsyncMock(
             return_value=Chat(user_id=user_id)
         )
         doc_repo.return_value.create = AsyncMock(side_effect=RuntimeError("DB down"))
 
-        await file_service.upload_file(
-            user_id=user_id,
-            chat_id=chat_id,
-            filename="notes.txt",
-            data=b"hello",
-        )
+        with pytest.raises(RuntimeError, match="DB down"):
+            await file_service.upload_file(
+                user_id=user_id,
+                chat_id=chat_id,
+                filename="notes.txt",
+                data=b"hello",
+            )
 
     mock_s3.upload.assert_awaited_once()
     mock_s3.delete.assert_awaited_once()
@@ -205,7 +207,6 @@ async def test_upload_file_marks_failed_if_temporal_start_fails(
     with (
         patch("src.services.file.ChatRepository") as chat_repo,
         patch("src.services.file.DocumentRepository") as doc_repo,
-        pytest.raises(RuntimeError, match="Temporal unavailable"),
     ):
         chat_repo.return_value.get_user_chat = AsyncMock(
             return_value=Chat(user_id=user_id)
@@ -213,12 +214,13 @@ async def test_upload_file_marks_failed_if_temporal_start_fails(
         doc_repo.return_value.create = AsyncMock(side_effect=_create_doc)
         doc_repo.return_value.update_status = AsyncMock()
 
-        await file_service.upload_file(
-            user_id=user_id,
-            chat_id=chat_id,
-            filename="notes.txt",
-            data=b"hello",
-        )
+        with pytest.raises(RuntimeError, match="Temporal unavailable"):
+            await file_service.upload_file(
+                user_id=user_id,
+                chat_id=chat_id,
+                filename="notes.txt",
+                data=b"hello",
+            )
 
         doc_repo.return_value.update_status.assert_awaited_once()
         update_kwargs = doc_repo.return_value.update_status.await_args.kwargs
@@ -239,10 +241,7 @@ async def test_delete_file_marks_deleting_and_starts_workflow(
         doc_repo.return_value.get_user_document = AsyncMock(return_value=doc)
         doc_repo.return_value.update_status = AsyncMock()
 
-        await file_service.delete_file(
-            user_id=user_id,
-            document_id=doc.id,
-        )
+        await file_service.delete_file(user_id=user_id, document_id=doc.id)
 
         doc_repo.return_value.get_user_document.assert_awaited_once_with(
             document_id=doc.id, user_id=user_id
@@ -255,8 +254,7 @@ async def test_delete_file_marks_deleting_and_starts_workflow(
 
     mock_temporal.start_workflow.assert_awaited_once()
     wf_call = mock_temporal.start_workflow.await_args
-    wf_input = wf_call.args[1]
-    assert wf_input == DeleteDocumentWorkflowInput(
+    assert wf_call.args[1] == DeleteDocumentWorkflowInput(
         chat_id=chat_id,
         document_id=doc.id,
         ingestion_workflow_id=f"ingest-document-{doc.id}",
@@ -275,14 +273,12 @@ async def test_delete_file_reverts_status_if_temporal_fails(
     doc.status = FilePreprocessingStatus.COMPLETED
     mock_temporal.start_workflow.side_effect = RuntimeError("Temporal down")
 
-    with (
-        patch("src.services.file.DocumentRepository") as doc_repo,
-        pytest.raises(RuntimeError, match="Temporal down"),
-    ):
+    with patch("src.services.file.DocumentRepository") as doc_repo:
         doc_repo.return_value.get_user_document = AsyncMock(return_value=doc)
         doc_repo.return_value.update_status = AsyncMock()
 
-        await file_service.delete_file(user_id=user_id, document_id=doc.id)
+        with pytest.raises(RuntimeError, match="Temporal down"):
+            await file_service.delete_file(user_id=user_id, document_id=doc.id)
 
         assert doc_repo.return_value.update_status.await_count == 2
         revert_kwargs = doc_repo.return_value.update_status.await_args_list[1].kwargs

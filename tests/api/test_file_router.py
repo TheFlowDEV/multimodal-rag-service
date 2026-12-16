@@ -3,13 +3,8 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-from litestar.connection import ASGIConnection
 from litestar.di import Provide
 from litestar.middleware import DefineMiddleware
-from litestar.middleware.authentication import (
-    AbstractAuthenticationMiddleware,
-    AuthenticationResult,
-)
 from litestar.status_codes import (
     HTTP_200_OK,
     HTTP_202_ACCEPTED,
@@ -25,15 +20,7 @@ from src.choices import FilePreprocessingStatus
 from src.exceptions import AppError, FileTooLargeError, InvalidFileError, NotFoundError
 from src.schemas.file import DocumentResponse
 from src.services.file import FileService
-
-TEST_USER_ID = uuid4()
-
-
-class _FakeAuthMiddleware(AbstractAuthenticationMiddleware):
-    async def authenticate_request(
-        self, connection: ASGIConnection
-    ) -> AuthenticationResult:
-        return AuthenticationResult(user=str(TEST_USER_ID), auth=None)
+from tests.api.conftest import TEST_USER_ID, FakeAuthMiddleware
 
 
 @pytest.fixture
@@ -50,7 +37,7 @@ def client(mock_file_service: AsyncMock, monkeypatch: pytest.MonkeyPatch):
     )
     with create_test_client(
         route_handlers=[FileController],
-        middleware=[DefineMiddleware(_FakeAuthMiddleware)],
+        middleware=[DefineMiddleware(FakeAuthMiddleware)],
         exception_handlers={AppError: app_error_handler},
     ) as test_client:
         yield test_client
@@ -83,7 +70,6 @@ def test_upload_file_returns_202(client, mock_file_service: AsyncMock) -> None:
     assert body["id"] == str(doc.id)
     assert body["filename"] == "lecture.pdf"
     assert body["status"] == "PENDING"
-
     mock_file_service.upload_file.assert_awaited_once_with(
         user_id=TEST_USER_ID,
         chat_id=chat_id,
