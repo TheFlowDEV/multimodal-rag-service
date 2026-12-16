@@ -36,6 +36,7 @@ def test_build_rag_messages_with_history_and_images() -> None:
     messages = build_rag_messages(
         history=[
             (MessageRole.USER, "Первый вопрос"),
+            (MessageRole.ASSISTANT, ""),
             (MessageRole.ASSISTANT, "Первый ответ"),
         ],
         question="Поясни график",

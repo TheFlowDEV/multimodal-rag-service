@@ -11,6 +11,7 @@ from temporalio.client import Client
 
 from src.choices import ChatStatus, MessageRole, VectorModality
 from src.clients.llm import LLMClient
+from src.clients.ml import MLClient
 from src.clients.qdrant import QdrantStore
 from src.clients.s3 import S3Storage
 from src.exceptions import InvalidMessageError, NotFoundError
@@ -21,9 +22,7 @@ from src.repositories.message import MessageRepository
 from src.schemas.chat import ChatResponse, MessageResponse, SourceCitation
 from src.schemas.deletion import DeleteChatWorkflowInput
 from src.schemas.qdrant import RetrievedChunk
-from src.services.rag.embeddings import FastEmbedder
 from src.services.rag.prompts import build_rag_messages
-from src.services.rag.reranker import CrossEncoderReranker
 from src.settings.llm import LLMSettings, llm_settings
 from src.settings.reranker import RerankerSettings, reranker_settings
 from src.settings.temporal import TemporalSettings, temporal_settings
@@ -40,8 +39,7 @@ class ChatService:
         qdrant: QdrantStore,
         temporal: Client,
         llm: LLMClient,
-        embedder: FastEmbedder,
-        reranker: CrossEncoderReranker | None = None,
+        ml: MLClient,
         llm_cfg: LLMSettings = llm_settings,
         reranker_cfg: RerankerSettings = reranker_settings,
         temporal_cfg: TemporalSettings = temporal_settings,
@@ -51,8 +49,7 @@ class ChatService:
         self._qdrant = qdrant
         self._temporal = temporal
         self._llm = llm
-        self._embedder = embedder
-        self._reranker = reranker
+        self._ml = ml
         self._llm_cfg = llm_cfg
         self._reranker_cfg = reranker_cfg
         self._temporal_cfg = temporal_cfg
@@ -213,6 +210,16 @@ class ChatService:
                 )
 
             full_answer = "".join(answer_parts)
+            if not full_answer.strip():
+                logger.warning("llm_empty_response", chat_id=str(chat_id))
+                yield ServerSentEventMessage(
+                    event="error",
+                    data=msgspec.json.encode(
+                        {"detail": "LLM returned an empty response"}
+                    ).decode(),
+                )
+                return
+
             async with self._uow as session:
                 assistant_msg = await MessageRepository(session).create(
                     chat_id=chat_id,
@@ -237,14 +244,13 @@ class ChatService:
         self, *, chat_id: UUID, question: str, rerank_enabled: bool
     ) -> list[RetrievedChunk]:
         text_vec, image_vec = await asyncio.gather(
-            asyncio.to_thread(self._embedder.embed_texts, [question]),
-            asyncio.to_thread(self._embedder.embed_image_queries, [question]),
+            self._ml.embed_texts([question]),
+            self._ml.embed_image_queries([question]),
         )
 
-        should_rerank = rerank_enabled and self._reranker is not None
         search_limit = (
             max(self._llm_cfg.retrieval_limit, self._reranker_cfg.candidates_limit)
-            if should_rerank
+            if rerank_enabled
             else self._llm_cfg.retrieval_limit
         )
 
@@ -257,11 +263,8 @@ class ChatService:
             limit=search_limit,
         )
 
-        if (
-            should_rerank and self._reranker is not None and chunks
-        ):  # Check self._reranker for mypy
-            return await asyncio.to_thread(
-                self._reranker.rerank,
+        if rerank_enabled and chunks:
+            return await self._ml.rerank(
                 question,
                 chunks,
                 top_k=self._llm_cfg.retrieval_limit,

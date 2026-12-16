@@ -46,20 +46,14 @@ def mock_llm() -> MagicMock:
 
 
 @pytest.fixture
-def mock_embedder() -> MagicMock:
-    embedder = MagicMock()
-    embedder.embed_texts.return_value = [[0.1, 0.2]]
-    embedder.embed_image_queries.return_value = [[0.3, 0.4]]
-    return embedder
-
-
-@pytest.fixture
-def mock_reranker() -> MagicMock:
-    reranker = MagicMock()
-    reranker.rerank.side_effect = lambda query, chunks, **kwargs: list(
-        reversed(chunks)
-    )[: kwargs["top_k"]]
-    return reranker
+def mock_ml() -> AsyncMock:
+    ml = AsyncMock()
+    ml.embed_texts.return_value = [[0.1, 0.2]]
+    ml.embed_image_queries.return_value = [[0.3, 0.4]]
+    ml.rerank.side_effect = lambda query, chunks, **kwargs: list(reversed(chunks))[
+        : kwargs["top_k"]
+    ]
+    return ml
 
 
 @pytest.fixture
@@ -69,8 +63,7 @@ def chat_service(
     mock_qdrant: AsyncMock,
     mock_temporal: AsyncMock,
     mock_llm: MagicMock,
-    mock_embedder: MagicMock,
-    mock_reranker: MagicMock,
+    mock_ml: AsyncMock,
 ) -> ChatService:
     return ChatService(
         uow=mock_uow,
@@ -78,8 +71,7 @@ def chat_service(
         qdrant=mock_qdrant,
         temporal=mock_temporal,
         llm=mock_llm,
-        embedder=mock_embedder,
-        reranker=mock_reranker,
+        ml=mock_ml,
         llm_cfg=LLMSettings(retrieval_limit=5, max_context_images=2),
         reranker_cfg=RerankerSettings(enabled=False, candidates_limit=20),
         temporal_cfg=TemporalSettings(task_queue="light-q"),
@@ -269,7 +261,7 @@ async def test_reranker_runs_only_when_flag_enabled(
     chat_service: ChatService,
     mock_qdrant: AsyncMock,
     mock_llm: MagicMock,
-    mock_reranker: MagicMock,
+    mock_ml: AsyncMock,
 ) -> None:
     user_id = uuid4()
     chat = _make_chat(user_id)
@@ -317,7 +309,7 @@ async def test_reranker_runs_only_when_flag_enabled(
             user_id=user_id, chat_id=chat.id, content="q1"
         )
         _ = [e async for e in stream_off]
-        mock_reranker.rerank.assert_not_called()
+        mock_ml.rerank.assert_not_awaited()
         assert mock_qdrant.search.await_args.kwargs["limit"] == 5
 
         # Per-request override use_reranker=True -> fetches candidates_limit=20 and reranks
@@ -325,7 +317,7 @@ async def test_reranker_runs_only_when_flag_enabled(
             user_id=user_id, chat_id=chat.id, content="q2", use_reranker=True
         )
         events_on = [e async for e in stream_on]
-        mock_reranker.rerank.assert_called_once()
+        mock_ml.rerank.assert_awaited_once()
         assert mock_qdrant.search.await_args.kwargs["limit"] == 20
         sources = msgspec.json.decode(str(events_on[0].data))
         assert [s["chunk_index"] for s in sources] == [1, 0]

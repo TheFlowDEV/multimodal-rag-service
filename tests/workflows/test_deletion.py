@@ -4,6 +4,7 @@ from uuid import uuid4
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import ActivityEnvironment
 
+from src.activities.deletion import DeletionActivities
 from src.schemas.deletion import (
     DeleteChatDbInput,
     DeleteChatQdrantInput,
@@ -14,7 +15,6 @@ from src.schemas.deletion import (
     DeleteS3PrefixInput,
     TerminateWorkflowInput,
 )
-from src.workflows.activities.deletion import DeletionActivities
 from src.workflows.deletion import DeleteChatWorkflow, DeleteDocumentWorkflow
 
 
@@ -68,7 +68,7 @@ async def test_deletion_activities_call_qdrant_s3_and_db() -> None:
         activities.delete_s3_prefix,
         DeleteS3PrefixInput(prefix=f"chats/{chat_id}/"),
     )
-    with patch("src.workflows.activities.deletion.DocumentRepository") as doc_repo:
+    with patch("src.activities.deletion.DocumentRepository") as doc_repo:
         doc_repo.return_value.delete_by_id = AsyncMock()
         await env.run(
             activities.delete_document_record,
@@ -76,7 +76,7 @@ async def test_deletion_activities_call_qdrant_s3_and_db() -> None:
         )
         doc_repo.return_value.delete_by_id.assert_awaited_once_with(doc_id)
 
-    with patch("src.workflows.activities.deletion.ChatRepository") as chat_repo:
+    with patch("src.activities.deletion.ChatRepository") as chat_repo:
         chat_repo.return_value.delete_by_id = AsyncMock()
         await env.run(
             activities.delete_chat_record,

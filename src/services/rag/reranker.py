@@ -16,6 +16,21 @@ class CrossEncoderReranker:
     def model(self) -> TextCrossEncoder:
         return TextCrossEncoder(self._settings.model)
 
+    def warmup(self) -> None:
+        _ = self.model
+
+    def score(self, query: str, documents: Sequence[str]) -> list[float]:
+        if not documents:
+            return []
+        return [
+            float(s)
+            for s in self.model.rerank(
+                query=query,
+                documents=documents,
+                batch_size=self._settings.batch_size,
+            )
+        ]
+
     def rerank(
         self,
         query: str,
@@ -41,15 +56,9 @@ class CrossEncoderReranker:
         if not text_chunks or text_budget <= 0:
             return kept_images[:top_k]
 
-        scores = list(
-            self.model.rerank(
-                query=query,
-                documents=[chunk.text or "" for chunk in text_chunks],
-                batch_size=self._settings.batch_size,
-            )
-        )
+        scores = self.score(query, [chunk.text or "" for chunk in text_chunks])
         rescored_text = [
-            msgspec.structs.replace(chunk, score=float(score))
+            msgspec.structs.replace(chunk, score=score)
             for chunk, score in zip(text_chunks, scores, strict=True)
         ]
         rescored_text.sort(key=lambda item: item.score, reverse=True)

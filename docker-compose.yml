@@ -24,7 +24,7 @@ services:
     ports:
       - "7233:7233"
     environment:
-      - DB=postgresql
+      - DB=postgres12
       - DB_PORT=5432
       - POSTGRES_USER=${DATABASE_USER:-postgres}
       - POSTGRES_PWD=${DATABASE_PASSWORD:-postgres}
@@ -56,7 +56,7 @@ services:
       - qdrant_data:/qdrant/storage
 
   minio:
-    image: minio/minio:latest
+    image: pgsty/silo:latest
     container_name: minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -70,7 +70,7 @@ services:
       - minio_data:/data
 
   minio-create-bucket:
-    image: minio/mc:latest
+    image: pgsty/mc:latest
     container_name: minio_create_bucket
     depends_on:
       - minio
@@ -83,7 +83,31 @@ services:
       exit 0;
       "
 
+  ml-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.ml
+    container_name: ml-service
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    environment:
+      - EMBEDDINGS_TEXT_MODEL=${EMBEDDINGS_TEXT_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+      - EMBEDDINGS_CLIP_TEXT_MODEL=${EMBEDDINGS_CLIP_TEXT_MODEL:-Qdrant/clip-ViT-B-32-text}
+      - EMBEDDINGS_CLIP_IMAGE_MODEL=${EMBEDDINGS_CLIP_IMAGE_MODEL:-Qdrant/clip-ViT-B-32-vision}
+      - RERANKER_ENABLED=${RERANKER_ENABLED:-false}
+      - RERANKER_MODEL=${RERANKER_MODEL:-jinaai/jina-reranker-v2-base-multilingual}
+      - S3_URL=http://minio:9000
+      - S3_BUCKET=${S3_BUCKET:-ingestion-files}
+      - S3_ACCESS_KEY_ID=${MINIO_ROOT_USER:-minioadmin}
+      - S3_SECRET_ACCESS_KEY=${MINIO_ROOT_PASSWORD:-minioadmin}
+    depends_on:
+      - minio
+    volumes:
+      - ml_cache:/cache/fastembed
+
 volumes:
   postgres_data:
   qdrant_data:
   minio_data:
+  ml_cache:

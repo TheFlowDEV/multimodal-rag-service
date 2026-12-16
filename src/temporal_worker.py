@@ -6,6 +6,7 @@ from qdrant_client import AsyncQdrantClient
 from temporalio.client import Client
 from temporalio.worker import Worker
 
+from src.activities import DeletionActivities, DocumentActivities
 from src.clients import QdrantStore, S3Storage
 from src.logger import setup_logging
 from src.orm.engine import async_session_maker, engine
@@ -16,7 +17,6 @@ from src.workflows import (
     DocumentIngestionWorkflow,
     msgspec_data_converter,
 )
-from src.workflows.activities import DeletionActivities, DocumentActivities
 
 setup_logging()
 logger = structlog.get_logger(__name__)

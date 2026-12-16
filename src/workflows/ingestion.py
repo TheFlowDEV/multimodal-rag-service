@@ -6,6 +6,8 @@ from temporalio.common import RetryPolicy
 from src.choices import FilePreprocessingStatus
 
 with workflow.unsafe.imports_passed_through():
+    from src.activities.document import DocumentActivities
+    from src.activities.ingestion import IngestionActivities
     from src.schemas.ingestion import (
         EmbedAndIndexInput,
         EmbedAndIndexOutput,
@@ -14,8 +16,6 @@ with workflow.unsafe.imports_passed_through():
         IngestionWorkflowInput,
         UpdateDocumentStatusInput,
     )
-    from src.workflows.activities.document import DocumentActivities
-    from src.workflows.activities.ingestion import IngestionActivities
 
 
 @workflow.defn(name="DocumentIngestionWorkflow")

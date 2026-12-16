@@ -1,12 +1,11 @@
 import asyncio
-from io import BytesIO
 
 import msgspec
 import structlog
-from PIL import Image
 from temporalio import activity
 
 from src.choices import VectorModality
+from src.clients.ml import MLClient
 from src.clients.qdrant import QdrantStore
 from src.clients.s3 import S3Storage
 from src.schemas.ingestion import (
@@ -20,7 +19,6 @@ from src.schemas.ingestion import (
 )
 from src.schemas.qdrant import ChunkToUpsert
 from src.services.rag.chunker import chunk_text
-from src.services.rag.embeddings import FastEmbedder
 from src.services.rag.parser import DocumentParser
 from src.settings.ingestion import IngestionSettings, ingestion_settings
 
@@ -32,14 +30,14 @@ class IngestionActivities:
         self,
         s3: S3Storage,
         qdrant: QdrantStore,
-        embedder: FastEmbedder,
-        parser: DocumentParser | None = None,
+        ml: MLClient,
+        parser: DocumentParser,
         settings: IngestionSettings = ingestion_settings,
     ) -> None:
         self._s3 = s3
         self._qdrant = qdrant
-        self._embedder = embedder
-        self._parser = parser or DocumentParser()
+        self._ml = ml
+        self._parser = parser
         self._settings = settings
 
     @activity.defn(name="extract_document")
@@ -70,7 +68,7 @@ class IngestionActivities:
         image_chunks: list[ManifestImageChunk] = []
         for img_idx, image in enumerate(parsed.images):
             image_key = f"{base_prefix}/images/{img_idx}.png"
-            await self._s3.upload(image_key, image.data)
+            await self._s3.upload(image_key, image.data, content_type="image/png")
             image_chunks.append(
                 ManifestImageChunk(
                     chunk_index=img_idx,
@@ -86,7 +84,11 @@ class IngestionActivities:
             image_chunks=image_chunks,
         )
         manifest_key = f"{base_prefix}/manifest.json"
-        await self._s3.upload(manifest_key, msgspec.json.encode(manifest))
+        await self._s3.upload(
+            manifest_key,
+            msgspec.json.encode(manifest),
+            content_type="application/json",
+        )
 
         logger.info(
             "document_extracted",
@@ -119,9 +121,7 @@ class IngestionActivities:
                 text_batch = manifest.text_chunks[
                     offset : offset + self._settings.text_batch_size
                 ]
-                vectors = await asyncio.to_thread(
-                    self._embedder.embed_texts, [c.text for c in text_batch]
-                )
+                vectors = await self._ml.embed_texts([c.text for c in text_batch])
                 chunks_to_upsert = [
                     ChunkToUpsert(
                         chunk_index=chunk.chunk_index,
@@ -152,12 +152,9 @@ class IngestionActivities:
             image_batch = manifest.image_chunks[
                 offset : offset + self._settings.image_batch_size
             ]
-            pil_images: list[Image.Image] = []
-            for img_chunk in image_batch:
-                img_bytes = await self._s3.download(img_chunk.image_s3_key)
-                pil_images.append(_bytes_to_rgb_image(img_bytes))
-
-            vectors = await asyncio.to_thread(self._embedder.embed_images, pil_images)
+            vectors = await self._ml.embed_images(
+                [img_chunk.image_s3_key for img_chunk in image_batch]
+            )
             chunks_to_upsert = [
                 ChunkToUpsert(
                     chunk_index=chunk.chunk_index,
@@ -187,11 +184,6 @@ class IngestionActivities:
             indexed_text_chunks=len(manifest.text_chunks),
             indexed_image_chunks=len(manifest.image_chunks),
         )
-
-
-def _bytes_to_rgb_image(data: bytes) -> Image.Image:
-    with Image.open(BytesIO(data)) as img:
-        return img.convert("RGB")
 
 
 def _read_heartbeat_progress() -> tuple[str, int]:
