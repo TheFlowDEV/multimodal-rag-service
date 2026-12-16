@@ -17,9 +17,11 @@ def test_client():
 
     mock_qdrant_client = AsyncMock()
     mock_qdrant_client.collection_exists.return_value = True
+    mock_llm_client = AsyncMock()
 
     with (
         patch("src.api.lifespan.AsyncQdrantClient", return_value=mock_qdrant_client),
+        patch("src.api.lifespan.LLMClient", return_value=mock_llm_client),
         patch(
             "src.api.lifespan.Client.connect",
             new=AsyncMock(return_value=AsyncMock()),

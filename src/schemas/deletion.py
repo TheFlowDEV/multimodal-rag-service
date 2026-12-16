@@ -9,18 +9,34 @@ class DeleteDocumentWorkflowInput(msgspec.Struct, frozen=True, kw_only=True):
     ingestion_workflow_id: str
 
 
+class DeleteChatWorkflowInput(msgspec.Struct, frozen=True, kw_only=True):
+    chat_id: UUID
+
+
 class TerminateWorkflowInput(msgspec.Struct, frozen=True, kw_only=True):
     workflow_id: str
-    reason: str = "Document deleted by user"
+    reason: str = "Resource deleted by user"
+
+
+class ListActiveChatDocumentsInput(msgspec.Struct, frozen=True, kw_only=True):
+    chat_id: UUID
 
 
 class DeleteDocumentQdrantInput(msgspec.Struct, frozen=True, kw_only=True):
     document_id: UUID
 
 
-class DeleteDocumentS3Input(msgspec.Struct, frozen=True, kw_only=True):
+class DeleteChatQdrantInput(msgspec.Struct, frozen=True, kw_only=True):
+    chat_id: UUID
+
+
+class DeleteS3PrefixInput(msgspec.Struct, frozen=True, kw_only=True):
     prefix: str
 
 
 class DeleteDocumentDbInput(msgspec.Struct, frozen=True, kw_only=True):
     document_id: UUID
+
+
+class DeleteChatDbInput(msgspec.Struct, frozen=True, kw_only=True):
+    chat_id: UUID
