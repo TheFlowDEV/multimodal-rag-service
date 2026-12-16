@@ -4,7 +4,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class QdrantSettings(BaseSettings):
     url: str = "http://localhost:6333"
     collection: str = "ingestion-collection"
-    vector_size: int = 512
+    text_vector_size: int = 384
+    image_vector_size: int = 512
 
     model_config = SettingsConfigDict(
         env_prefix="qdrant_",

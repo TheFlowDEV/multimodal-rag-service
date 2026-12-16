@@ -22,7 +22,10 @@ async def infra_lifespan(app: Litestar) -> AsyncGenerator[None]:
         aws_secret_access_key=s3_settings.secret_access_key,
     ) as s3_client:
         qdrant_store = QdrantStore(
-            qdrant_client, qdrant_settings.collection, qdrant_settings.vector_size
+            client=qdrant_client,
+            collection=qdrant_settings.collection,
+            text_vector_size=qdrant_settings.text_vector_size,
+            image_vector_size=qdrant_settings.image_vector_size,
         )
         await qdrant_store.ensure_collection()
         app.state.qdrant = qdrant_store
