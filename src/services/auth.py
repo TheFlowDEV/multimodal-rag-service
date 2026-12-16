@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import uuid
 from hashlib import sha256
@@ -18,7 +19,7 @@ from src.schemas.auth import TokenResponse, UserPayload
 from src.settings.auth import auth_settings
 from src.utils.auth import decode_and_verify_token
 
-ph = PasswordHasher()
+ph = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
 
 
 class AuthService:
@@ -99,20 +100,21 @@ class AuthService:
         async with self._uow as session:
             user_repo = UserRepository(session)
             user = await user_repo.get_by_email(email=email)
-            if not user:
-                raise NotFoundError("Пользователь с таким email не найден")
-            try:
-                ph.verify(user.password_hash, password)
-            except VerifyMismatchError:
-                raise WrongPasswordError("Неверный пароль")
-            return UserPayload(id=str(user.id))
+        if not user:
+            raise NotFoundError("Пользователь с таким email не найден")
+        try:
+            await asyncio.to_thread(ph.verify, user.password_hash, password)
+        except VerifyMismatchError:
+            raise WrongPasswordError("Неверный пароль")
+        return UserPayload(id=str(user.id))
 
     async def create_user(self, email: str, password: str) -> UserPayload:
+        password_hash = await asyncio.to_thread(ph.hash, password)
         async with self._uow as session:
             user_repo = UserRepository(session)
             if await user_repo.get_by_email(email):
                 raise UserAlreadyRegistered(
                     "Пользователь уже зарегистрирован под данным email"
                 )
-            user = await user_repo.create(email=email, password_hash=ph.hash(password))
+            user = await user_repo.create(email=email, password_hash=password_hash)
             return UserPayload(id=str(user.id))
