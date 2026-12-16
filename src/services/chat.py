@@ -257,7 +257,9 @@ class ChatService:
             limit=search_limit,
         )
 
-        if should_rerank and self._reranker is not None and chunks: # Check self._reranker for mypy
+        if (
+            should_rerank and self._reranker is not None and chunks
+        ):  # Check self._reranker for mypy
             return await asyncio.to_thread(
                 self._reranker.rerank,
                 question,
