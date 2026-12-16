@@ -6,6 +6,7 @@ class FilePreprocessingStatus(StrEnum):
     PROCESSING = "PROCESSING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+    DELETING = "DELETING"
 
 
 class ChatStatus(StrEnum):

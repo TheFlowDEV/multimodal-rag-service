@@ -12,7 +12,17 @@ class S3Storage:
         self._client = client
         self._bucket = bucket
 
-    async def upload(self, key: str, data: bytes) -> None:
+    async def upload(
+        self, key: str, data: bytes, content_type: str | None = None
+    ) -> None:
+        if content_type is not None:
+            await self._client.put_object(
+                Bucket=self._bucket,
+                Key=key,
+                Body=data,
+                ContentType=content_type,
+            )
+            return
         await self._client.put_object(Bucket=self._bucket, Key=key, Body=data)
 
     async def download(self, key: str) -> bytes:
