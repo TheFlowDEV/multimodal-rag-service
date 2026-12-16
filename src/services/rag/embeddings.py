@@ -1,6 +1,8 @@
 from collections.abc import Sequence
+from pathlib import Path
 
 from fastembed import ImageEmbedding, TextEmbedding
+from PIL import Image
 
 from src.settings.embeddings import EmbeddingsSettings, embeddings_settings
 
@@ -17,5 +19,7 @@ class FastEmbedder:
     def embed_image_queries(self, texts: Sequence[str]) -> list[list[float]]:
         return [v.tolist() for v in self.clip_text_model.embed(texts)]
 
-    def embed_images(self, images: Sequence[str]) -> list[list[float]]:
+    def embed_images(
+        self, images: Sequence[str | Path | Image.Image]
+    ) -> list[list[float]]:
         return [v.tolist() for v in self.image_model.embed(images)]

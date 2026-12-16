@@ -8,12 +8,16 @@ from temporalio.client import Client
 
 from src.clients import QdrantStore, S3Storage
 from src.settings import qdrant_settings, s3_settings, temporal_settings
+from src.workflows import msgspec_data_converter
 
 
 @asynccontextmanager
 async def infra_lifespan(app: Litestar) -> AsyncGenerator[None]:
     qdrant_client = AsyncQdrantClient(url=qdrant_settings.url)
-    temporal = await Client.connect(temporal_settings.host)
+    temporal = await Client.connect(
+        temporal_settings.host,
+        data_converter=msgspec_data_converter,
+    )
 
     async with Session().client(
         "s3",
