@@ -24,6 +24,11 @@ class FastEmbedder:
     def image_model(self) -> ImageEmbedding:
         return ImageEmbedding(self._settings.clip_image_model)
 
+    def warmup(self) -> None:
+        _ = self.text_model
+        _ = self.clip_text_model
+        _ = self.image_model
+
     def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
         return [v.tolist() for v in self.text_model.embed(texts)]
 

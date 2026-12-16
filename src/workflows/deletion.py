@@ -5,6 +5,7 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
+    from src.activities.deletion import DeletionActivities
     from src.schemas.deletion import (
         DeleteChatDbInput,
         DeleteChatQdrantInput,
@@ -16,7 +17,6 @@ with workflow.unsafe.imports_passed_through():
         ListActiveChatDocumentsInput,
         TerminateWorkflowInput,
     )
-    from src.workflows.activities.deletion import DeletionActivities
 
 
 @workflow.defn(name="DeleteDocumentWorkflow")

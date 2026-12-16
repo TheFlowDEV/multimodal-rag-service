@@ -1,17 +1,23 @@
 import asyncio
 
+import httpx
 import structlog
 from aioboto3 import Session
 from qdrant_client import AsyncQdrantClient
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from src.clients import QdrantStore, S3Storage
+from src.activities.ingestion import IngestionActivities
+from src.clients import MLClient, QdrantStore, S3Storage
 from src.logger import setup_logging
-from src.services.rag.embeddings import FastEmbedder
-from src.settings import qdrant_settings, s3_settings, temporal_settings
+from src.services.rag.parser import DocumentParser
+from src.settings import (
+    ml_service_settings,
+    qdrant_settings,
+    s3_settings,
+    temporal_settings,
+)
 from src.workflows import msgspec_data_converter
-from src.workflows.activities.ingestion import IngestionActivities
 
 setup_logging()
 logger = structlog.get_logger(__name__)
@@ -34,20 +40,23 @@ async def run_worker() -> None:
         )
         await qdrant_store.ensure_collection()
 
-        logger.info("heavy_worker_loading_embedder")
-        embedder = await asyncio.to_thread(FastEmbedder)
-
-        async with Session().client(
-            "s3",
-            endpoint_url=s3_settings.url,
-            aws_access_key_id=s3_settings.access_key_id,
-            aws_secret_access_key=s3_settings.secret_access_key,
-        ) as s3_client:
-            s3_storage = S3Storage(s3_client, s3_settings.bucket)
+        async with (
+            httpx.AsyncClient(
+                base_url=ml_service_settings.url.rstrip("/"),
+                timeout=ml_service_settings.timeout_seconds,
+            ) as ml_http_client,
+            Session().client(
+                "s3",
+                endpoint_url=s3_settings.url,
+                aws_access_key_id=s3_settings.access_key_id,
+                aws_secret_access_key=s3_settings.secret_access_key,
+            ) as s3_client,
+        ):
             ingestion_activities = IngestionActivities(
-                s3=s3_storage,
+                s3=S3Storage(s3_client, s3_settings.bucket),
                 qdrant=qdrant_store,
-                embedder=embedder,
+                ml=MLClient(ml_http_client),
+                parser=DocumentParser(),
             )
 
             worker = Worker(

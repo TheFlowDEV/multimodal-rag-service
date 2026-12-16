@@ -55,6 +55,8 @@ def build_rag_messages(
     ]
 
     for role, text in history:
+        if not text.strip():
+            continue
         if role == MessageRole.USER:
             messages.append(ChatCompletionUserMessageParam(role="user", content=text))
         elif role == MessageRole.ASSISTANT:

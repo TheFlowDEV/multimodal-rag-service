@@ -1,14 +1,13 @@
 import dataclasses
-from io import BytesIO
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import msgspec
 import pytest
-from PIL import Image
 from temporalio.testing import ActivityEnvironment
 
+from src.activities.ingestion import IngestionActivities
 from src.choices import FilePreprocessingStatus, VectorModality
 from src.schemas.ingestion import (
     EmbedAndIndexInput,
@@ -23,15 +22,8 @@ from src.schemas.ingestion import (
 )
 from src.services.rag.parser import DocumentParser
 from src.settings.ingestion import IngestionSettings
-from src.workflows.activities.ingestion import IngestionActivities
 from src.workflows.converter import msgspec_data_converter
 from src.workflows.ingestion import DocumentIngestionWorkflow
-
-
-def _make_png(width: int = 128, height: int = 128) -> bytes:
-    buf = BytesIO()
-    Image.new("RGB", (width, height), color=(40, 80, 120)).save(buf, format="PNG")
-    return buf.getvalue()
 
 
 def test_msgspec_data_converter_roundtrip() -> None:
@@ -57,7 +49,7 @@ async def test_extract_document_uploads_images_and_manifest() -> None:
     s3 = AsyncMock()
     s3.download.side_effect = lambda key: storage[key]
 
-    async def _upload(key: str, data: bytes) -> None:
+    async def _upload(key: str, data: bytes, content_type: str | None = None) -> None:
         storage[key] = data
 
     s3.upload.side_effect = _upload
@@ -65,7 +57,7 @@ async def test_extract_document_uploads_images_and_manifest() -> None:
     activities = IngestionActivities(
         s3=s3,
         qdrant=AsyncMock(),
-        embedder=MagicMock(),
+        ml=AsyncMock(),
         parser=DocumentParser(),
     )
 
@@ -113,20 +105,20 @@ async def test_embed_and_index_batches_and_resumes_from_heartbeat() -> None:
     )
     storage: dict[str, bytes] = {
         manifest_key: msgspec.json.encode(manifest),
-        img_key: _make_png(),
     }
 
     s3 = AsyncMock()
     s3.download.side_effect = lambda key: storage[key]
     qdrant = AsyncMock()
-    embedder = MagicMock()
-    embedder.embed_texts.side_effect = lambda texts: [[0.1, 0.2] for _ in texts]
-    embedder.embed_images.side_effect = lambda imgs: [[0.5, 0.6] for _ in imgs]
+    ml = AsyncMock()
+    ml.embed_texts.side_effect = lambda texts: [[0.1, 0.2] for _ in texts]
+    ml.embed_images.side_effect = lambda imgs: [[0.5, 0.6] for _ in imgs]
 
     activities = IngestionActivities(
         s3=s3,
         qdrant=qdrant,
-        embedder=embedder,
+        ml=ml,
+        parser=DocumentParser(),
         settings=IngestionSettings(text_batch_size=2, image_batch_size=2),
     )
 

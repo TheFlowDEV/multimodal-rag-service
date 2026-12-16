@@ -11,6 +11,7 @@ from src.services.auth import AuthService
 
 class AuthController(Controller):
     path = "/api/v1/auth"
+    security = []
 
     dependencies: Dependencies = {
         "auth_service": Provide(provide_auth_service),

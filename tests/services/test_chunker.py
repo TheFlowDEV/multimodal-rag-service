@@ -14,14 +14,20 @@ def test_chunk_text_short_returns_single_chunk() -> None:
     ]
 
 
-def test_chunk_text_splits_with_overlap() -> None:
-    text = "Абзац первый с полезной информацией.\n\nАбзац второй продолжает мысль.\n\nАбзац третий завершает документ."
-    chunks = chunk_text(text, chunk_size=50, chunk_overlap=10)
+def test_chunk_text_splits_without_cutting_words() -> None:
+    text = (
+        "Выполнить нагрузочную проверку и описать мобильный прогон.\n\n"
+        "Пояснить назначение подрядчика по геозоне и дополнить фрагментом таблицы.\n\n"
+        "Показать аналитику на слайде 11 и проверить все требования."
+    )
+    chunks = chunk_text(text, chunk_size=75, chunk_overlap=20)
 
     assert len(chunks) >= 2
-    assert all(len(c) <= 50 for c in chunks)
-    assert "Абзац первый" in chunks[0]
-    assert "Абзац третий" in chunks[-1]
+    assert all(len(c) <= 75 for c in chunks)
+    words = set(text.replace(".", "").split())
+    for chunk in chunks:
+        first_word = chunk.split()[0].rstrip(".,;!?")
+        assert first_word in words
 
 
 @pytest.mark.parametrize(
