@@ -4,7 +4,7 @@ from uuid import UUID, uuid5
 from qdrant_client import AsyncQdrantClient, models
 
 from src.choices import VectorModality
-from src.schemas.rag import ChunkToUpsert, RetrievedChunk
+from src.schemas.qdrant import ChunkToUpsert, RetrievedChunk
 
 
 class QdrantStore:

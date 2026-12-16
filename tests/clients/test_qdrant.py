@@ -6,7 +6,7 @@ from qdrant_client import models
 
 from src.choices import VectorModality
 from src.clients.qdrant import QdrantStore
-from src.schemas.rag import ChunkToUpsert, RetrievedChunk
+from src.schemas.qdrant import ChunkToUpsert, RetrievedChunk
 
 
 @pytest.fixture

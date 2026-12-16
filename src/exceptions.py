@@ -21,3 +21,11 @@ class TokenError(AppError):
 
 class UserAlreadyRegistered(AppError):
     status_code: int = 409
+
+
+class InvalidFileError(AppError):
+    status_code: int = 400
+
+
+class FileTooLargeError(AppError):
+    status_code: int = 413

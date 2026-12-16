@@ -1,27 +1,71 @@
 import asyncio
 
 import structlog
+from aioboto3 import Session
+from qdrant_client import AsyncQdrantClient
 from temporalio.client import Client
 from temporalio.worker import Worker
 
+from src.clients import QdrantStore, S3Storage
 from src.logger import setup_logging
-from src.settings.temporal import temporal_settings
+from src.services.rag.embeddings import FastEmbedder
+from src.settings import qdrant_settings, s3_settings, temporal_settings
+from src.workflows import msgspec_data_converter
+from src.workflows.activities.ingestion import IngestionActivities
 
 setup_logging()
-logger = structlog.get_logger()
+logger = structlog.get_logger(__name__)
 
 
-async def run_worker():
-    logger.info(f"Подключение к серверу Temporal: {temporal_settings.host}")
-    client = await Client.connect(temporal_settings.host)
-
-    worker = Worker(
-        client,
-        task_queue=temporal_settings.heavy_task_queue,
-        workflows=[],
-        activities=[],
+async def run_worker() -> None:
+    logger.info("heavy_worker_connecting", host=temporal_settings.host)
+    client = await Client.connect(
+        temporal_settings.host,
+        data_converter=msgspec_data_converter,
     )
-    await worker.run()
+    qdrant_client = AsyncQdrantClient(url=qdrant_settings.url)
+
+    try:
+        qdrant_store = QdrantStore(
+            client=qdrant_client,
+            collection=qdrant_settings.collection,
+            text_vector_size=qdrant_settings.text_vector_size,
+            image_vector_size=qdrant_settings.image_vector_size,
+        )
+        await qdrant_store.ensure_collection()
+
+        logger.info("heavy_worker_loading_embedder")
+        embedder = await asyncio.to_thread(FastEmbedder)
+
+        async with Session().client(
+            "s3",
+            endpoint_url=s3_settings.url,
+            aws_access_key_id=s3_settings.access_key_id,
+            aws_secret_access_key=s3_settings.secret_access_key,
+        ) as s3_client:
+            s3_storage = S3Storage(s3_client, s3_settings.bucket)
+            ingestion_activities = IngestionActivities(
+                s3=s3_storage,
+                qdrant=qdrant_store,
+                embedder=embedder,
+            )
+
+            worker = Worker(
+                client,
+                task_queue=temporal_settings.heavy_task_queue,
+                activities=[
+                    ingestion_activities.extract_document,
+                    ingestion_activities.embed_and_index_document,
+                ],
+                max_concurrent_activities=2,
+            )
+            logger.info(
+                "heavy_worker_started",
+                task_queue=temporal_settings.heavy_task_queue,
+            )
+            await worker.run()
+    finally:
+        await qdrant_client.close()
 
 
 if __name__ == "__main__":
