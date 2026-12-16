@@ -17,3 +17,8 @@ class MessageRole(StrEnum):
     SYSTEM = "system"
     USER = "user"
     ASSISTANT = "assistant"
+
+
+class VectorModality(StrEnum):
+    TEXT = "text"
+    IMAGE = "image"
