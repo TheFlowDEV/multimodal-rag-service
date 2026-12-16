@@ -11,6 +11,7 @@ from src.logger import setup_logging
 from src.orm.engine import async_session_maker, engine
 from src.settings import qdrant_settings, s3_settings, temporal_settings
 from src.workflows import (
+    DeleteChatWorkflow,
     DeleteDocumentWorkflow,
     DocumentIngestionWorkflow,
     msgspec_data_converter,
@@ -55,13 +56,20 @@ async def run_worker() -> None:
             worker = Worker(
                 client,
                 task_queue=temporal_settings.task_queue,
-                workflows=[DocumentIngestionWorkflow, DeleteDocumentWorkflow],
+                workflows=[
+                    DocumentIngestionWorkflow,
+                    DeleteDocumentWorkflow,
+                    DeleteChatWorkflow,
+                ],
                 activities=[
                     document_activities.update_document_status,
+                    deletion_activities.list_active_chat_documents,
                     deletion_activities.terminate_workflow,
                     deletion_activities.delete_document_vectors,
-                    deletion_activities.delete_document_s3_files,
+                    deletion_activities.delete_chat_vectors,
+                    deletion_activities.delete_s3_prefix,
                     deletion_activities.delete_document_record,
+                    deletion_activities.delete_chat_record,
                 ],
             )
             logger.info(

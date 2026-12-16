@@ -29,3 +29,7 @@ class InvalidFileError(AppError):
 
 class FileTooLargeError(AppError):
     status_code: int = 413
+
+
+class InvalidMessageError(AppError):
+    status_code: int = 400

@@ -72,6 +72,16 @@ class DocumentRepository(BaseRepository[Document]):
         )
         await self._session.execute(stmt)
 
+    async def list_active_ingestion_ids(self, chat_id: UUID) -> list[UUID]:
+        stmt = select(Document.id).where(
+            Document.chat_id == chat_id,
+            Document.status.in_(
+                [FilePreprocessingStatus.PENDING, FilePreprocessingStatus.PROCESSING]
+            ),
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
     async def delete_by_id(self, document_id: UUID) -> None:
         stmt = delete(Document).where(Document.id == document_id)
         await self._session.execute(stmt)

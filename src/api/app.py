@@ -3,10 +3,17 @@ from litestar import Litestar, Request, Response, get
 from litestar.di import Provide
 from litestar.middleware import DefineMiddleware
 
-from src.api.dependencies.clients import provide_qdrant, provide_s3, provide_temporal
+from src.api.dependencies.clients import (
+    provide_embedder,
+    provide_llm,
+    provide_qdrant,
+    provide_reranker,
+    provide_s3,
+    provide_temporal,
+)
 from src.api.lifespan import infra_lifespan
 from src.api.middlewares.auth import JWTAuthenticationMiddleware
-from src.api.routers import AuthController, FileController
+from src.api.routers import AuthController, ChatController, FileController
 from src.exceptions import AppError
 from src.logger import get_litestar_logging_config, setup_logging
 
@@ -28,7 +35,7 @@ def app_error_handler(request: Request, exc: AppError) -> Response:
 
 
 app = Litestar(
-    route_handlers=[index, AuthController, FileController],
+    route_handlers=[index, AuthController, ChatController, FileController],
     middleware=[
         DefineMiddleware(
             JWTAuthenticationMiddleware, exclude=["^/$", "^/api/v1/auth", "^/schema"]
@@ -41,5 +48,8 @@ app = Litestar(
         "qdrant": Provide(provide_qdrant, sync_to_thread=False),
         "s3": Provide(provide_s3, sync_to_thread=False),
         "temporal": Provide(provide_temporal, sync_to_thread=False),
+        "llm": Provide(provide_llm, sync_to_thread=False),
+        "embedder": Provide(provide_embedder, sync_to_thread=False),
+        "reranker": Provide(provide_reranker, sync_to_thread=False),
     },
 )
